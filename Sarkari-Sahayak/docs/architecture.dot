@@ -1,0 +1,60 @@
+// Source for docs/architecture.svg and docs/architecture.png. Regenerate from the repo root with:
+//   dot -Tsvg docs/architecture.dot -o docs/architecture.svg
+//   dot -Tpng -Gdpi=150 docs/architecture.dot -o docs/architecture.png
+
+digraph architecture {
+    graph [rankdir=TB, fontname="Helvetica", nodesep=0.45, ranksep=0.42, pad=0.2, bgcolor="white"];
+    node  [shape=box, style="rounded,filled", fontname="Helvetica", fontsize=10, penwidth=1, margin="0.18,0.07"];
+    edge  [fontname="Helvetica", fontsize=9, color="#666666", fontcolor="#444444", arrowsize=0.7];
+
+    // users and transport
+    caller  [fillcolor="#f2f0ea", label=<<b><font point-size="12">Phone caller</font></b><br/>any phone · speaks one of 9 supported languages>];
+    twilio  [fillcolor="#dff1fb", label=<<b><font point-size="12">Twilio</font></b><br/>phone number · turns call into SIP>];
+    livekit [fillcolor="#dff1fb", label=<<b><font point-size="12">LiveKit Cloud</font></b><br/>real-time audio room support-room · SIP bridge>];
+
+    // the Pipecat pipeline (voice/core/pipeline.py), in order
+    input   [fillcolor="#e6e3fb", label=<<b><font point-size="12">transport.input()</font></b><br/>caller audio into the pipeline>];
+    vad     [fillcolor="#e6e3fb", label=<<b><font point-size="12">VAD + Smart Turn</font></b><br/>Silero VAD, 0.5 s stop · detects end of turn>];
+    stt     [fillcolor="#fdeccb", label=<<b><font point-size="12">Sarvam STT (saaras:v4)</font></b><br/>speech to text · labels every sentence with its language>];
+    router  [fillcolor="#e6e3fb", label=<<b><font point-size="12">Language router</font></b><br/>greets in Hindi + English · follows the caller's language<br/>switches the TTS voice · adds a reply-language note (3+ words to switch)>];
+    ctx     [fillcolor="#e6e3fb", label=<<b><font point-size="12">context aggregator</font></b><br/>assembles the turn · holds history>];
+    llm     [fillcolor="#fdeccb", label=<<b><font point-size="12">Groq LLM — gpt-oss-20b</font></b><br/>low reasoning effort · replies in the caller's language and script<br/>searches with an English query + the caller's own words>];
+    tts     [fillcolor="#fdeccb", label=<<b><font point-size="12">Sarvam TTS (bulbul:v4-flash)</font></b><br/>text reply → speech, 1.4x pace<br/>one voice per language>];
+    output  [fillcolor="#e6e3fb", label=<<b><font point-size="12">transport.output()</font></b><br/>bot audio back to caller>];
+
+    // tools and retrieval (voice/core/tool.py, voice/retrieval/)
+    tools    [fillcolor="#e6e3fb", label=<<b><font point-size="12">6 scheme tools</font></b><br/>search_schemes · check_eligibility · check_documents<br/>check_benefits · check_application_process · check_scheme_details>];
+    embed    [fillcolor="#e2f3d9", label=<<b><font point-size="12">Cloudflare Workers AI</font></b><br/>bge-m3 (multilingual) · caller's own words → vector>];
+    weaviate [fillcolor="#e2f3d9", label=<<b><font point-size="12">Weaviate (self-hosted, Docker)</font></b><br/>hybrid: bge-m3 vector + BM25 on English keywords, alpha 0.6<br/>check_* tools fetch a section by filter>];
+    rerank   [fillcolor="#e2f3d9", label=<<b><font point-size="12">FlashRank reranker</font></b><br/>ms-marco-MiniLM-L-12-v2 · reranks full candidate pool>];
+    chunks   [fillcolor="#e2f3d9", label=<<b><font point-size="12">16,795 section records</font></b><br/>3,356 unique scheme IDs · collection SarkariSchemesMultilingual>];
+
+    caller -> twilio -> livekit -> input -> vad -> stt;
+    stt -> router [label=" transcript + language"];
+    router -> ctx -> llm;
+    llm -> tts [label=" reply text"];
+    tts -> output;
+    output -> livekit [label=" reply audio", color="#b5442f", fontcolor="#b5442f"];
+
+    llm -> tools [label=" tool call"];
+    tools -> embed [label=" caller's own words"];
+    embed -> weaviate [label=" vector"];
+    tools -> weaviate [label=" English keywords"];
+    weaviate -> rerank [label=" candidate chunks"];
+    weaviate -> chunks [label=" stores", style=dashed, arrowhead=none];
+    rerank -> tools [label=" top chunks", color="#2f7d32", fontcolor="#2f7d32"];
+    tools -> llm [label=" tool result", color="#2f7d32", fontcolor="#2f7d32"];
+
+    { rank=same; tools; tts; }
+
+    // defined last so it lays out to the right of the pipeline
+    subgraph cluster_legend {
+        label="Legend"; fontsize=11; color="#b3b3b3"; style=rounded;
+        l1 [label="Users",                 fillcolor="#f2f0ea", fontsize=12];
+        l2 [label="Transport / hosting",   fillcolor="#dff1fb", fontsize=12];
+        l3 [label="Project components",             fillcolor="#e6e3fb", fontsize=12];
+        l4 [label="AI model services",     fillcolor="#fdeccb", fontsize=12];
+        l5 [label="Knowledge / retrieval", fillcolor="#e2f3d9", fontsize=12];
+        l1 -> l2 -> l3 -> l4 -> l5 [style=invis];
+    }
+}
